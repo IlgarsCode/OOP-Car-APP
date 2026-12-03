@@ -1,5 +1,7 @@
 package aze.edu.itbrains.interfaces;
 
 public interface Rechargeable {
-    void recharge(double kwh);
+
+    /** @return the kWh actually added (capped at the battery capacity) */
+    double recharge(double kWh);
 }

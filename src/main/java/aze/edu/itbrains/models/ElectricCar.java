@@ -1,78 +1,116 @@
 package aze.edu.itbrains.models;
 
-import aze.edu.itbrains.exceptions.IllegalOperationException;
-import aze.edu.itbrains.exceptions.InsufficientEnergyException;
-import aze.edu.itbrains.interfaces.Car;
 import aze.edu.itbrains.interfaces.Rechargeable;
 
+import java.util.Optional;
+
+/** A battery-powered car with regenerative braking, energy measured in kWh. */
 public class ElectricCar extends Car implements Rechargeable {
+
+    /** A new car starts with a 60% charged battery. */
+    public static final double INITIAL_CHARGE_RATIO = 0.6;
+
+    /** Autopilot needs at least 15% of the battery capacity. */
+    public static final double MIN_CHARGE_RATIO_FOR_AUTOPILOT = 0.15;
+
+    /** Allowed range for the regeneration percentage. */
+    public static final int MAX_REGEN_PERCENT = 10;
+
+    private final double batteryCapacityKWh;
+    private final double consumptionKWhPer100Km;
+    private final int regenPercent;
     private double batteryKWh;
-    private double batteryCapacityKWh;
-    private double consumptionKWhPer100Km;
-    private int regenPercent; // 0–10%
 
     public ElectricCar(String brand, String model, int year,
                        SensorSuite sensors, double batteryCapacityKWh,
                        double consumptionKWhPer100Km, int regenPercent) {
         super(brand, model, year, sensors);
-        this.batteryCapacityKWh = batteryCapacityKWh;
-        this.consumptionKWhPer100Km = consumptionKWhPer100Km;
+        this.batteryCapacityKWh = requirePositive(batteryCapacityKWh, "Batareya tutumu müsbət olmalıdır!");
+        this.consumptionKWhPer100Km = requirePositive(consumptionKWhPer100Km,
+                "Enerji sərfiyyatı müsbət olmalıdır!");
+        if (regenPercent < 0 || regenPercent > MAX_REGEN_PERCENT) {
+            throw new IllegalArgumentException("Rekuperasiya faizi 0 ilə " + MAX_REGEN_PERCENT + " arasında olmalıdır!");
+        }
         this.regenPercent = regenPercent;
-        this.batteryKWh = batteryCapacityKWh * 0.6;
+        this.batteryKWh = batteryCapacityKWh * INITIAL_CHARGE_RATIO;
     }
-    @Override
-    public void drive(double km) {
-        if (!isRunning()) throw new IllegalOperationException("Maşın işlək deyil!");
-        if (!hasEnoughEnergyFor(km)) throw new InsufficientEnergyException("Batareya çatmır!");
 
-        double effectiveKm = km;
-        if (isAutopilotOn()) {
-            effectiveKm *= 0.95;
-        }
-        consumeFor(effectiveKm);
-        addDistance(km);
-        double regen = (km / 100.0) * consumptionKWhPer100Km * (regenPercent / 100.0);
+    /**
+     * Adds energy up to the battery capacity.
+     *
+     * @return the kWh actually added (less than requested when the battery becomes full)
+     */
+    @Override
+    public double recharge(double kWh) {
+        requirePositive(kWh, "Yanlış enerji miqdarı!");
+        double added = Math.min(kWh, batteryCapacityKWh - batteryKWh);
+        batteryKWh += added;
+        return added;
+    }
+
+    @Override
+    protected double energyNeededFor(double km) {
+        return (km / 100.0) * consumptionKWhPer100Km;
+    }
+
+    @Override
+    protected void consumeEnergy(double amount) {
+        batteryKWh -= amount;
+    }
+
+    /** Regenerative braking returns {@code regenPercent}% of the energy the trip used. */
+    @Override
+    protected void afterDrive(double energyUsed) {
+        double regen = energyUsed * (regenPercent / 100.0);
         batteryKWh = Math.min(batteryCapacityKWh, batteryKWh + regen);
-
-        System.out.printf("%s %.1f km getdi. Qalan enerji: %.2f kWh\n", getBrand(), km, batteryKWh);
     }
+
     @Override
-    public void recharge(double kWh) {
-        if (kWh <= 0) throw new IllegalOperationException("Yanlış enerji miqdarı!");
-        if (batteryKWh + kWh > batteryCapacityKWh) {
-            batteryKWh = batteryCapacityKWh;
-            System.out.println("Batareya tam doldu.");
-        } else {
-            batteryKWh += kWh;
-            System.out.printf("%.1f kWh enerji əlavə edildi. Hazırda: %.2f kWh\n", kWh, batteryKWh);
+    protected Optional<String> autopilotBlockReason() {
+        Optional<String> baseReason = super.autopilotBlockReason();
+        if (baseReason.isPresent()) {
+            return baseReason;
         }
-    }
-
-    @Override
-    protected boolean hasEnoughEnergyFor(double km) {
-        double needed = (km / 100.0) * consumptionKWhPer100Km;
-        return batteryKWh >= needed;
-    }
-
-    @Override
-    protected void consumeFor(double km) {
-        double used = (km / 100.0) * consumptionKWhPer100Km;
-        batteryKWh -= used;
-    }
-
-    @Override
-    public void enableAutopilot() {
-        double minEnergy = batteryCapacityKWh * 0.15;
-        if (batteryKWh < minEnergy) {
-            System.out.println("Enerji azdır (min 15%) — autopilot aktiv edilməsi münkün deyil!");
-            return;
+        if (batteryKWh < batteryCapacityKWh * MIN_CHARGE_RATIO_FOR_AUTOPILOT) {
+            return Optional.of("Enerji azdır (min " + Math.round(MIN_CHARGE_RATIO_FOR_AUTOPILOT * 100)
+                    + "%) — avtopilotu aktivləşdirmək mümkün deyil!");
         }
-        super.enableAutopilot();
+        return Optional.empty();
+    }
+
+    public double getBatteryKWh() {
+        return batteryKWh;
+    }
+
+    public double getBatteryCapacityKWh() {
+        return batteryCapacityKWh;
+    }
+
+    public double getConsumptionKWhPer100Km() {
+        return consumptionKWhPer100Km;
+    }
+
+    public int getRegenPercent() {
+        return regenPercent;
     }
 
     @Override
-    public String toString() {
-        return super.toString() + String.format(" | Batareya: %.2f/%.1f kWh", batteryKWh, batteryCapacityKWh);
+    public double getEnergyLevel() {
+        return batteryKWh;
+    }
+
+    @Override
+    public double getEnergyCapacity() {
+        return batteryCapacityKWh;
+    }
+
+    @Override
+    public String getEnergyUnit() {
+        return "kWh";
+    }
+
+    @Override
+    public String getEnergyLabel() {
+        return "Batareya";
     }
 }
-
